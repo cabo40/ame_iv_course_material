@@ -1,0 +1,725 @@
+\documentclass{beamer}
+\usepackage{graphicx}
+
+\usepackage{subcaption} % Allows subfigure
+\usepackage{threeparttable} % footnotes in tables
+\usepackage{makecell}
+\usepackage{qrcode}
+
+\newcommand*{\R}{\mathbb{R}}
+\newcommand*{\RR}{\mathbb{R}}
+\newcommand*{\NN}{\mathbb{N}}
+\newcommand*{\prob}{\mathbb{P}} %already defined
+\newcommand*{\PP}{\mathbb{P}} %already defined
+\newcommand*{\Q}{\mathbb{Q}}
+\newcommand*{\QQ}{\mathbb{Q}}
+\newcommand*{\1}{\mathbbm{1}}
+\newcommand*{\ee}{\mathbb{E}}
+\newcommand*{\EE}{\mathbb{E}}
+\newcommand*{\Cov}{\text{Cov}}
+\newcommand*{\Var}{\text{Var}}
+\newcommand*{\defeq}{\mathrel{\vcenter{\baselineskip0.5ex \lineskiplimit0pt
+                     \hbox{\scriptsize.}\hbox{\scriptsize.}}}%
+                     =}
+
+\DeclareMathOperator*{\argmax}{argmax}
+\DeclareMathOperator*{\argmin}{argmin}
+
+\newcommand*\norm[1]{\left\Vert#1\right\Vert}
+\newcommand*\set[1]{\left\{#1\right\}}
+\newcommand*\paren[1]{\left(#1\right)}
+% Guarded so the file also compiles when your personal macros are not available
+\IfFileExists{../tex/commands_bayesian.tex}{\input{../tex/commands_bayesian}}{}
+
+\usepackage[bookmarksopen=true,bookmarks=true]{hyperref}
+\usepackage{bookmark}
+
+\usepackage[backend=biber,style=numeric]{biblatex}
+%\addbibresource{refs.bib}
+
+\usetheme{Berkeley}
+
+% --- additional packages used by this deck ---
+\usepackage{booktabs}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.16}
+\newcommand*{\code}[1]{\texttt{\small #1}}
+
+\title{Bayesian nonparametric mixtures with \texttt{pyrichlet}}
+\subtitle{Density estimation and clustering in Python}
+\author{AME School 2026}
+\institute{LACSC--TIES--EnvBayes--EnvrASA short course}
+\date{}
+
+\begin{document}
+
+\begin{frame}
+  \titlepage
+\end{frame}
+
+%% ====================================================================
+\section{Motivation}
+
+
+\begin{frame}{Material}
+
+    \begin{center}
+        \qrcode[height=3cm]{https://github.com/cabo40/ame_iv_course_material}
+
+        \vspace{0.3cm}
+        \textbf{GitHub repository}
+
+        \texttt{https://github.com/cabo40/ame\_iv\_course\_material}
+    \end{center}
+
+\end{frame}
+
+
+
+\begin{frame}{Two questions}
+  In many fields, including the environmental sciences, data are often skewed, multimodal, and come without labels. Given observations $y_1,\dots,y_n$ we may ask:
+  \begin{itemize}
+    \item \textbf{Density estimation:} what distribution generated my data?
+    \item \textbf{Clustering:} which observations belong together, and how many groups are there?
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The empirical distribution}
+  Given observations $y_1,\dots,y_n$, the empirical distribution
+  assigns probability $1/n$ to each observation:
+  \[
+    \widehat P_n
+    = \frac{1}{n}\sum_{i=1}^n \delta_{y_i},
+  \]
+  where $\delta_{y_i}$ is a point mass at $y_i$.
+
+  \begin{itemize}
+    \item It is the simplest estimate of the unknown data-generating distribution.
+    \item Every observed data point receives equal probability.
+    \item As the sample size grows, it approximates the underlying
+    distribution.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why not the empirical distribution?}
+  \begin{itemize}
+    \item It implicitly assumes a discrete distribution, with all its mass on the observed values.
+    \item There is no density: any new value, and everything beyond the sample range, gets probability zero.
+    \item It says nothing about groups.
+    \item Useful for the CDF and for means, not for the density or for clustering.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Kernel density estimation}
+  \[
+    \widehat f(y) = \frac1n \sum_{i=1}^n K_h(y - y_i)
+  \]
+  \begin{itemize}
+    \item Nonparametric, simple, visual.
+    \item The bandwidth $h$ trades bias for variance: too small is noisy, too large hides modes.
+    \item No notion of clusters; struggles as dimension grows.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Why not a kernel density estimate?}
+  \begin{itemize}
+    \item It smooths $\widehat P_n$, but it also makes assumptions, a kernel and a single global bandwidth $h$, i.e.\ the same smoothness everywhere.
+    \item It is a mixture of $n$ components with equal weights, centered at the data: locations, weights and scale are fixed in advance, not learned.
+    \item No uncertainty about the density and no notion of groups.
+    \item In higher dimension it needs a bandwidth matrix and converges more slowly.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Mixture models}
+  \[
+    f(y) = \sum_{j} w_j\, \mathcal N(y \mid \mu_j, \Sigma_j).
+  \]
+  \begin{itemize}
+    \item Locations, weights and covariances are learned from the data.
+    \item Typically far fewer than $n$ components, with local scales.
+    \item Each component is a natural candidate for a cluster.
+  \end{itemize}
+  \vspace{0.2cm}
+\end{frame}
+
+\begin{frame}{Exchangeability}
+  \begin{block}{Definition}
+    $(Y_1,\dots,Y_n)$ is \emph{exchangeable} if its joint law is invariant under permutations of the indices; an infinite sequence is exchangeable if every finite subsequence is.
+  \end{block}
+  \begin{itemize}
+    \item The \emph{order} (labels) of the observations carries no information.
+    \item Weaker than i.i.d.: observations may be dependent, but symmetric.
+    \item \textbf{Example:} body measurements of penguins sampled at random from a colony.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{de Finetti's theorem}
+  \begin{block}{Theorem (de Finetti; Hewitt--Savage)}
+    If $(Y_i)_{i\ge 1}$ is exchangeable (on a Polish space), there is a random probability measure $Q$ with law $\Pi$ such that
+    \[
+      Y_i \mid Q \overset{\text{iid}}{\sim} Q, \qquad Q \sim \Pi .
+    \]
+  \end{block}
+  \begin{itemize}
+    \item Assuming exchangeability $\Leftrightarrow$ assuming i.i.d.\ given an \emph{unknown distribution} $Q$.
+    \item Estimating the density = learning $Q$ from data: $\mathbb{P}(Q \mid y_1,\dots,y_n)$.
+    \item $\Pi$ is a prior on a space of distributions.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Which family for $Q$? A Weierstrass analogy}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Weierstrass}\\[2pt]
+      Polynomials are \emph{dense} in $C[a,b]$ (uniformly): any continuous function is approximated arbitrarily well by a polynomial.\\[4pt]
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Gaussian mixtures}\\[2pt]
+      Gaussian location--scale mixtures are dense among distributions on $\R^p$ (in law) and among densities (in $L^1$): for any $Q$ and $\varepsilon>0$ there is a finite mixture $\sum_j w_j \mathcal N(\mu_j,\Sigma_j)$ within $\varepsilon$.\\[4pt]
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  Posterior consistency: For the desity estimator to converge, we also need a prior with full support. This can be a proper species sampling process where there is a positive probability that all its atom weights can become arbitrarily small. (Bissiri \& Ongaro, 2014).
+\end{frame}
+
+\begin{frame}{From a dense family to the DP mixture}
+  \small
+  A Gaussian mixture is obtained by mixing with a discrete \emph{mixing distribution} $P$:
+  \[
+    Q(\cdot) = \int \mathcal N(\cdot \mid \mu,\Sigma)\, P(d\theta), \quad
+    P=\sum_{j\ge1} w_j \delta_{\theta_j}, \quad \theta_j=(\mu_j,\Sigma_j)\overset{\text{iid}}{\sim} G,
+  \]
+  with the weights $w$ independent of the atoms. With this we get a \emph{proper species sampling process} (Pitman, 1996).
+  \begin{enumerate}
+    \item Exchangeability $\Rightarrow$ (de Finetti) a prior on the distribution $Q$.
+    \item Gaussian mixtures are dense $\Rightarrow$ take $Q$ in this family.
+    \item Adequate prior on $P$ for a species sampling process with full support.
+    \item The number of components is \emph{learned}, with uncertainty.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Exchangeability also gives clustering}
+  \begin{itemize}
+    \item If the cluster labels are exchangeable, the induced partition of $\{1,\dots,n\}$ is an \emph{exchangeable random partition}.
+    \item \textbf{Kingman's paintbox theorem:} every such partition is generated by random weights $(w_j)$: each observation independently draws its allocation $d_i$ with $\PP[d_i=j\mid w]=w_j$.
+  \end{itemize}
+  \vspace{0.1cm}
+  The prior on the partition is determined by the law of $w$ (Pitman, 2006):
+  \[
+    \PP[\Pi_N=\{A_1,\dots,A_k\}] = \sum_{(j_1,\dots,j_k)\ \text{distinct}} \EE\Big[\prod_{l=1}^{k} w_{j_l}^{|A_l|}\Big].
+  \]
+\end{frame}
+
+\begin{frame}{When is exchangeability reasonable?}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Reasonable}\\[2pt]
+      Morphological measurements of individuals sampled at random (our penguin case study): shuffling the rows loses nothing.
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Counterexample}\\[2pt]
+      Daily temperature over a year. Suppose $Y_t = \mu + \beta t + \varepsilon_t$ with $\beta\neq 0$. Then $\EE Y_1 \neq \EE Y_2$, so $(Y_1,Y_2)$ and $(Y_2,Y_1)$ differ in law.
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  \begin{itemize}
+    \item \texttt{pyrichlet} treats the data as exchangeable and ignores time order, season, autocorrelation.
+    \item It returns a marginal density.
+    \item Model the dependence first (trend, seasonality, covariates), and assume exchangeability for the residuals.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Model-based clusters vs.\ real clusters}
+  \begin{itemize}
+    \item A mixture component is not necessarily a real group. One skewed group may need several Gaussians, and overlapping groups may merge.
+    \item DP and Pitman-Yor mixtures need not recover the true number of components (Miller \& Harrison, 2014).
+    \item The posterior provides co-clustering probabilities, this is, how often two observations share a cluster.
+    \item The spectral consensus clustering summarizes them into $k$ groups, merging unstable fragments.
+    \item Validate if the model clusters are meaningful in the application context.
+  \end{itemize}
+\end{frame}
+
+%% ====================================================================
+\section{Foundations}
+
+\begin{frame}{Finite mixtures and EM}
+  \[
+    f(y) = \sum_{j=1}^K w_j\, \mathcal N(y \mid \mu_j,\Sigma_j).
+  \]
+  \begin{itemize}
+    \item \textbf{EM:} alternate responsibilities (E) and parameter updates (M).
+    \item \textbf{Model choice:} fit $K=1,2,\dots$ and compare BIC/AIC.
+    \item \textbf{Limitation:} one $K$, one partition, no uncertainty.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{The Bayesian view}
+  \begin{align*}
+    d_i &\sim \text{Categorical}(w), \\
+    y_i \mid d_i &\sim \mathcal N(\mu_{d_i},\Sigma_{d_i}), \\
+    \theta_j=(\mu_j,\Sigma_j) &\overset{\text{iid}}{\sim} G \ (\text{Normal--inverse-Wishart}), \\
+    w &\sim \text{prior on the weights, independent of } \theta.
+  \end{align*}
+  The prior on $w$ is what changes between the \texttt{pyrichlet} models.\\[4pt]
+  The posterior gives the density with credible bands, the posterior of $K$, and co-clustering probabilities.
+\end{frame}
+
+\begin{frame}{From point estimates to posterior distributions}
+  \begin{itemize}
+    \item \textbf{EM:} estimates model parameters by maximum likelihood.
+    \item \textbf{Bayesian inference:} places priors on parameters and accounts for their posterior uncertainty.
+    \item \textbf{Variational Bayes:} approximates the posterior with a tractable distribution $q(\theta)$, maximizing the ELBO:
+    \[
+      \mathcal L(q)
+      = \mathbb E_q[\log p(y,\theta)]
+        - \mathbb E_q[\log q(\theta)].
+    \]
+    \item \textbf{Model uncertainty:} Bayesian model averaging can also account for uncertainty in the number of components $K$.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{A distributional version of EM}
+  \small
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{EM}
+      \begin{itemize}
+        \item E-step: responsibilities
+        \[
+          r_{ij}\propto w_j\,\mathcal N(y_i\mid\mu_j,\Sigma_j).
+        \]
+        \item M-step: update $(w,\theta)$ using $r_{ij}$.
+        \item Point estimates; fixed $K$.
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Variational Bayes}
+      \begin{itemize}
+        \item $g(d)$: assignments from expected log-probabilities.
+        \item $g(\theta),g(w)$: conjugate updates using
+        \[
+          n_j=\sum_i r_{ij}.
+        \]
+        \item Posterior distributions.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  Both alternate between assignments and parameter updates. For infinite models, the number of components is controlled by a truncation level $k$ (\texttt{n\_groups}).
+\end{frame}
+
+
+\begin{frame}{Inference: Gibbs vs.\ variational}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \textbf{Slice Gibbs sampler}
+      \begin{itemize}
+        \item Efficient slice sampler (Kalli et al., 2011)
+        \item Exact: no truncation of the weights
+        \item Posterior of $K$ and partitions
+        \item Slower; check the trace
+      \end{itemize}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \textbf{Variational Bayes}
+      \begin{itemize}
+        \item Mean-field: maximizes the ELBO (Evidence Lower Bound)
+        \item Fast and deterministic
+        \item Needs a truncation level $k$
+        \item May over-fragment
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+\begin{frame}{Weight models}
+In a mixture,
+  \[
+    f(y)=\sum_{j=1}^{\infty} w_j\, k(y\mid\theta_j),\qquad \theta_j\overset{iid}{\sim}G_0,
+  \]
+  the weight model is the prior on the weights $(w_j)$.
+  \begin{itemize}
+    \item Most are built by \textbf{stick-breaking}:
+    \[
+      w_j=v_j\prod_{l<j}(1-v_l),\qquad v_j\in(0,1).
+    \]
+    \item Changing the law of the sticks $v_j$ changes how fast the weights decay, and therefore how many clusters the model favours.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Dirichlet process: stick-breaking and chinese restaurant process}
+  \[
+    v_j \sim \text{Beta}(1,\alpha).
+  \]
+  % \vspace{-0.3cm}
+  % \begin{center}
+  % \begin{tikzpicture}
+  %   \begin{axis}[ybar, bar width=6pt, width=0.85\linewidth, height=4.2cm, xtick=data, ymin=0, enlarge x limits=0.12,
+  %     xlabel={component $j$}, ylabel={typical weight}, legend style={at={(0.97,0.95)},anchor=north east,font=\scriptsize}]
+  %     \addplot coordinates {(1,0.55) (2,0.25) (3,0.10) (4,0.05) (5,0.03) (6,0.02)};
+  %     \addplot coordinates {(1,0.18) (2,0.15) (3,0.13) (4,0.11) (5,0.10) (6,0.08)};
+  %     \legend{$\alpha=0.5$, $\alpha=5$}
+  %   \end{axis}
+  % \end{tikzpicture}
+  % \end{center}
+  Infinitely many components. A small $\alpha$ tends to few clusters, a large $\alpha$ to more.\\
+  and,\\
+  by customer $i+1$:
+  \begin{itemize}
+    \item joins table $k$ with probability $n_k/(i+\alpha)$,
+    \item opens a new table with probability $\alpha/(i+\alpha)$.
+  \end{itemize}
+  Tables are clusters, customers are observations. The expected number of clusters is
+  \[
+    \EE[K_n] = \alpha(\psi(\alpha + n) - \psi(\alpha)) \approx \alpha \log\!\left(1+\tfrac{n}{\alpha}\right).
+  \]
+\end{frame}
+
+\begin{frame}{Pitman-Yor process}
+  Adds a discount $d\in[0,1)$ and let the sticks depend on their index:
+  \[
+    v_j\sim\text{Beta}(1-d,\;\alpha+jd).
+  \]
+  \begin{itemize}
+    \item $d=0$ recovers the Dirichlet process.
+    \item Many small clusters. The number of clusters grows faster.
+  \end{itemize}
+
+\end{frame}
+
+\begin{frame}{Geometric process}
+  A single stick probability $p$ is shared by every component:
+  \[
+    p\sim\text{Beta}(a,b),\qquad w_j=p(1-p)^{j-1}.
+  \]
+  \begin{itemize}
+    \item Weights decrease geometrically and are ordered: $w_1>w_2>\cdots$.
+    \item Only one random quantity, so the posterior is simple: in variational Bayes, $p\mid\cdot\sim\text{Beta}\bigl(a+N,\;b+\sum_i(j_i-1)\bigr)$, where $j_i$ is the component of observation $i$.
+    \item Fast to fit.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Between the DP and the geometric process}
+  \vspace{0.1cm}
+  \begin{description}
+    \item[Beta-in-Beta] A global $p\sim\text{Beta}(a,b)$ sets the typical size of the sticks; each $v_j$ is then drawn from a Beta centred on $p$ with concentration $\alpha$. Sticks are conditionally independent given $p$, so they are \textbf{exchangeable}.
+    \item[Beta-in-Dirichlet] A Dirichlet process (parameter $a$) generates a discrete pool of stick values. Each $v_j$ picks one of them through a categorical draw $d_j$, so \textbf{values repeat} across components and some sticks share the same size.
+  \end{description}
+  \vspace{0.1cm}
+\end{frame}
+
+\begin{frame}{Beta-binomial process: Markov sticks}
+  Sticks are linked through a chain of latent counts:
+  \[
+    v_0\;\to\;B_1\sim\text{Binom}(n,v_0)
+  \]
+  \[
+      \to\;v_1 \sim\text{Beta}(1+B_1, \alpha+n-B_1)
+  \]
+  \[
+    \to\;B_2\sim\text{Binom}(n,v_1)\;\to\;v_2\;\to\cdots
+  \]
+  \begin{itemize}
+    \item Each stick depends on the previous one only: a Markov sequence $(v_j)$, with a single concentration parameter $\alpha$.
+    \item Neighbouring components get similar weights, so decay can be slow or irregular, unlike the monotone decay of the DP.
+    \item Interpolates between independent sticks (DP-like) and a deterministic decay (geometric-like).
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Finite models}
+  When the number of components $n$ is known (or is an upper bound), no stick-breaking is needed.
+  \begin{description}
+    \item[Dirichlet distribution] $\text{Dirichlet}(\alpha,\dots,\alpha)$ over $n$ components. Small $\alpha$ concentrates mass on few components and the rest are emptied.
+    \item[Equal weights] $w_j=1/n$: a classical finite mixture with fixed, equal proportions.
+    \item[Frequency weights] $w_j$ fixed from the observed cluster frequencies.
+  \end{description}
+\end{frame}
+
+%% ====================================================================
+\section{Introduction}
+
+\begin{frame}{\texttt{pyrichlet}}
+  \begin{itemize}
+    \item Python library for Dirichlet-process-based models.
+    \item Gaussian mixtures with Bayesian nonparametric weights.
+    \item Nine documented weight models, one common interface.
+    \item Slice-Gibbs sampler and variational Bayes.
+  \end{itemize}
+  \vspace{0.2cm}
+  \texttt{pip install pyrichlet}\\[3pt]
+  \small \texttt{github.com/cabo40/pyrichlet}\\
+  \texttt{pyrichlet.readthedocs.io}
+\end{frame}
+
+\begin{frame}[fragile]{The workflow: fit, density, cluster}
+\begin{verbatim}
+from pyrichlet import mixture_models as mm
+
+m = mm.DirichletProcessMixture(
+        alpha=1, rng=1,
+        total_iter=1000, burn_in=200)
+m.fit_gibbs(y, init_groups=3)   # in place
+
+dens   = m.gibbs_eap_density(grid)
+labels = m.gibbs_map_cluster()
+K_path = m.get_n_groups()
+\end{verbatim}
+\end{frame}
+
+\begin{frame}[fragile]{Key methods}
+  \textbf{Gibbs}
+\begin{verbatim}
+fit_gibbs(y, init_groups)
+gibbs_eap_density(y)
+gibbs_map_cluster(y, full=False)
+gibbs_map_density(y)
+gibbs_eap_spectral_consensus_cluster(k)
+gibbs_eap_affinity_matrix()
+\end{verbatim}
+  \textbf{Variational}
+\begin{verbatim}
+fit_variational(y, n_groups)
+var_eap_density(y)
+var_map_cluster()
+var_eap_spectral_consensus_cluster(k)
+var_eap_affinity_matrix()
+\end{verbatim}
+\end{frame}
+
+%% ====================================================================
+\section{Models}
+
+\begin{frame}{The nine weight models}
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Class (all end in \texttt{Mixture}) & Weight prior & Arguments \\
+    \midrule
+    \texttt{DirichletDistribution} & finite Dirichlet & \texttt{n, alpha} \\
+    \texttt{DirichletProcess} & Dirichlet process & \texttt{alpha} \\
+    \texttt{PitmanYor} & Pitman--Yor & \texttt{alpha, pyd} \\
+    \texttt{GeometricProcess} & geometric & \texttt{a, b} \\
+    \texttt{BetaInBeta} & beta-in-beta & \texttt{x, alpha, a, b} \\
+    \texttt{BetaInDirichlet} & beta-in-Dirichlet & \texttt{alpha, a} \\
+    \texttt{BetaBinomial} & beta-binomial & \texttt{n, alpha} \\
+    \texttt{EqualWeighted} & equal weights & \texttt{n} \\
+    \texttt{FrequencyWeighted} & frequency weights & \texttt{n} \\
+    \bottomrule
+  \end{tabular}
+\end{frame}
+
+% \begin{frame}{Choosing a model}
+%   \begin{itemize}
+%     \item \textbf{Start with the Dirichlet process:} one parameter $\alpha$; good for clustering.
+%     \item \textbf{More small clusters?} \texttt{PitmanYorMixture}, discount \texttt{pyd}$>0$.
+%     \item \textbf{Density estimation, speed?} \texttt{GeometricProcessMixture} (weaker for clustering).
+%     \item \textbf{In between:} Beta-in-Beta, Beta-Binomial, Beta-in-Dirichlet.
+%     \item \textbf{Known number of components?} The finite models.
+%   \end{itemize}
+%   Always run a sensitivity analysis.
+% \end{frame}
+
+\begin{frame}{Caveats}
+  % \footnotesize
+  \begin{description}
+    \item[Gibbs and variational] DirichletDistribution, DirichletProcess, PitmanYor, GeometricProcess, EqualWeighted, FrequencyWeighted.
+    \item[Gibbs only] BetaInBeta, BetaInDirichlet, BetaBinomial.
+  \end{description}
+  \begin{itemize}
+    \item The slice sampler can be slow for Pitman-Yor with a large discount.
+    \item Gibbs: the number of steps must grow with the dimension.
+  \end{itemize}
+\end{frame}
+
+%% ====================================================================
+\section{Practical use}
+
+\begin{frame}{Case study: Palmer penguins}
+  \begin{itemize}
+    \item Ecological data from Palmer Station, Antarctica. 333 penguins, 4 standardized measurements (bill length and depth, flipper length, body mass).
+    \item 3 species hidden while fitting, used only for validation with the adjusted Rand index (ARI).
+    \item Exchangeability is reasonable.
+    \item Data from Gorman et al.\ (2014), package \texttt{palmerpenguins}.
+  \end{itemize}
+\end{frame}
+
+% \begin{frame}{Gibbs recovers the species}
+%   Seed 1, 1000 iterations, burn-in 200.
+%   \vspace{0.2cm}
+%   \begin{center}
+%   \begin{tabular}{lc}
+%     \toprule
+%     Summary & Value \\
+%     \midrule
+%     ARI, MAP partition & 0.95 \\
+%     ARI, spectral consensus ($k=3$) & 0.95 \\
+%     Posterior mean $K$ & $\approx 4.5$ \\
+%     MAP cluster sizes & 150, 119, 63, 1 \\
+%     \bottomrule
+%   \end{tabular}
+%   \end{center}
+%   The singleton cluster is an unstable fragment that spectral consensus absorbs.
+% \end{frame}
+
+% \begin{frame}{Assignment uncertainty}
+%   \begin{itemize}
+%     \item \texttt{gibbs\_map\_cluster(X, full=True)} returns the assignation and probability for each observation.
+%     \item Large values flag observations in overlapping regions between components.
+%     \item Complements the co-clustering matrix: per observation instead of per pair.
+%   \end{itemize}
+% \end{frame}
+
+% \begin{frame}{Is the clustering reproducible?}
+%   \begin{itemize}
+%     \item Refit with several seeds on random subsamples ($n=100,200,333$).
+%     \item Compare partitions with the adjusted and normalized mutual information (AMI, NMI): 1 means identical.
+%     \item Stable partitions support the clusters; instability warns of fragments.
+%     \item Is the consensus partition more stable than the MAP one? (lab exercise)
+%   \end{itemize}
+%   \vspace{0.1cm}
+%   {\footnotesize Idea following the stroke-prediction application of \texttt{pyrichlet} by M.\ Farah (GitHub); code and data here are our own.}
+% \end{frame}
+
+% \begin{frame}{Variational: fast, but fragments}
+%   \begin{center}
+%   \begin{tikzpicture}
+%     \begin{axis}[ybar, bar width=14pt, width=0.9\linewidth, height=5cm, symbolic x coords={t3,t5,t10}, xtick=data,
+%       xticklabels={$K=3$,$K=5$,$K=10$}, ymin=0, ymax=1.2, enlarge x limits=0.3, ylabel={ARI vs.\ species},
+%       nodes near coords, nodes near coords style={font=\tiny, /pgf/number format/fixed, /pgf/number format/precision=2},
+%       legend style={at={(0.5,-0.18)},anchor=north,legend columns=-1,font=\scriptsize}]
+%       \addplot coordinates {(t3,0.687) (t5,0.588) (t10,0.316)};
+%       \addplot coordinates {(t3,0.687) (t5,0.959) (t10,0.933)};
+%       \legend{MAP partition, + spectral consensus ($k=3$)}
+%     \end{axis}
+%   \end{tikzpicture}
+%   \end{center}
+%   \small ${\sim}0.1$\,s vs.\ ${\sim}4$\,s for Gibbs.
+% \end{frame}
+
+% \begin{frame}{Prior sensitivity to $\alpha$}
+%   \begin{center}
+%   \begin{tabular}{lccc}
+%     \toprule
+%     $\alpha$ & 0.1 & 1 & 5 \\
+%     \midrule
+%     Posterior mean $K$ & 3.1 & 4.6 & 6.5 \\
+%     \bottomrule
+%   \end{tabular}
+%   \end{center}
+%   \begin{itemize}
+%     \item Larger $\alpha$ $\Rightarrow$ more clusters a priori; the extra ones are small.
+%     \item Spectral consensus gives a stable summary across $\alpha$.
+%   \end{itemize}
+% \end{frame}
+
+% \begin{frame}{Strategy for meaningful clusters}
+%   \begin{enumerate}
+%     \item Inspect the posterior of $K$ and the co-clustering (affinity) matrix.
+%     \item Merge unstable fragments with spectral consensus, choosing $k$ from the affinity structure and domain knowledge.
+%   \end{enumerate}
+%   \vspace{0.2cm}
+%   Variational with $K=10$: ARI $0.32 \to 0.93$ after spectral consensus.
+% \end{frame}
+
+\begin{frame}{Limitations}
+  \begin{itemize}
+    \item \textbf{Exchangeability is required:} no trends, time series or spatial dependence.
+    \item \textbf{Gaussian components:} skewed groups may split, consider a transformation.
+    \item \textbf{High dimension:} Gibbs needs more iterations (curse of dimensionality).
+    \item \textbf{Number of clusters}: Model must be chosen carefully.
+    \item \textbf{Variational Bayes}: is not available for all models.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Best practices}
+  \begin{enumerate}
+    \item Check exchangeability; model dependence first if needed.
+    \item Standardize multivariate data.
+    \item Check convergence (trace of $K$ in the burn-in period).
+    \item Check the posterior of $K$.
+    \item Test the sensitivity to $\alpha$ and the stability across seeds.
+    \item Summarize partitions with the affinity matrix and spectral consensus.
+    \item Use variational Bayes for speed or initialization, verify with Gibbs.
+  \end{enumerate}
+\end{frame}
+
+\begin{frame}{Future directions}
+  \begin{enumerate}
+    \item Extend Variational Bayes to all model specifications.
+    \item Support alternative base distributions for the atoms.
+    \item Implement the Ordered Allocation Sampler.\footnote{\tiny De Blasi and Gil-Leyva (2023), \textit{Journal of Computational and Graphical Statistics}.}
+  \end{enumerate}
+\end{frame}
+
+
+% \begin{frame}{References (1/2)}
+%   \scriptsize
+%   \begin{itemize}
+%     \item Selva, Fuentes-Garc\'ia \& Gil-Leyva (2025). pyrichlet: A Python package for density estimation and clustering using Gaussian mixture models. \emph{J.\ Stat.\ Softw.} 112(8). doi:10.18637/jss.v112.i08.
+%     \item de Finetti (1931). Funzione caratteristica di un fenomeno aleatorio.
+%     \item Hewitt \& Savage (1955). Symmetric measures on Cartesian products. \emph{Trans.\ AMS} 80.
+%     \item Kingman (1978). The representation of partition structures. \emph{J.\ London Math.\ Soc.} 18.
+%     \item Pitman (1996). Some developments of the Blackwell--MacQueen urn scheme. \emph{Lecture Notes--Monograph Series} 30.
+%     \item Pitman (2006). \emph{Combinatorial Stochastic Processes}. Springer (Saint-Flour).
+%     \item Bissiri \& Ongaro (2014). On the topological support of species sampling priors. \emph{EJS} 8(1).
+%     \item Miller \& Harrison (2014). Inconsistency of Pitman--Yor process mixtures for the number of components. \emph{JMLR} 15.
+%     \item Ferguson (1973). A Bayesian analysis of some nonparametric problems. \emph{Ann.\ Statist.} 1.
+%     \item Sethuraman (1994). A constructive definition of Dirichlet priors. \emph{Statist.\ Sinica} 4(2).
+%   \end{itemize}
+% \end{frame}
+
+% \begin{frame}{References (2/2)}
+%   \scriptsize
+%   \begin{itemize}
+%     \item Escobar \& West (1995). Bayesian density estimation and inference using mixtures. \emph{JASA} 90.
+%     \item Neal (2000). Markov chain sampling methods for Dirichlet process mixture models. \emph{JCGS} 9.
+%     \item Pitman \& Yor (1997). The two-parameter Poisson--Dirichlet distribution. \emph{Ann.\ Probab.} 25.
+%     \item Kalli, Griffin \& Walker (2011). Slice sampling mixture models. \emph{Stat.\ Comput.} 21(1).
+%     \item Fuentes-Garc\'ia, Mena \& Walker (2010). A new Bayesian nonparametric mixture model. \emph{Comm.\ Statist.\ Simul.\ Comput.} 39(4).
+%     \item Gil-Leyva, Mena \& Nicoleris (2020). Beta-binomial stick-breaking non-parametric prior. \emph{EJS} 14(1).
+%     \item Gil-Leyva \& Mena (2021). Stick-breaking processes with exchangeable length variables. \emph{JASA}.
+%     \item Blei \& Jordan (2006). Variational inference for Dirichlet process mixtures. \emph{Bayesian Anal.} 1(1).
+%     \item Gorman, Williams \& Fraser (2014). Ecological sexual dimorphism \dots\ Antarctic penguins. \emph{PLOS ONE} 9(3).
+%     \item Horst, Hill \& Gorman (2022). \texttt{palmerpenguins}. R package 0.1.1.
+%     \item Farah, M. Pyrichlet application on stroke prediction. github.com/muna-farah/Pyrichlet-Application-on-Stroke-Prediction
+%     \item \texttt{pyrichlet}: github.com/cabo40/pyrichlet
+%   \end{itemize}
+% \end{frame}
+
+\begin{frame}{References (1/2)}
+  \scriptsize
+  \begin{itemize}
+    \item Selva, Fuentes-Garc\'ia \& Gil-Leyva (2025). pyrichlet: A Python package for density estimation and clustering using Gaussian mixture models. \emph{J.\ Stat.\ Softw.} 112(8). doi:10.18637/jss.v112.i08.
+    \item Pitman (1996). Some developments of the Blackwell--MacQueen urn scheme. \emph{Lecture Notes--Monograph Series} 30, 245--267.
+    \item Pitman (2006). \emph{Combinatorial Stochastic Processes}. \'Ecole d'\'Et\'e de Probabilit\'es de Saint-Flour, vol.\ 1875. Springer. doi:10.1007/b11601500.
+    \item Bissiri \& Ongaro (2014). On the topological support of species sampling priors. \emph{EJS} 8(1). doi:10.1214/14-ejs912.
+    \item Miller \& Harrison (2014). Inconsistency of Pitman--Yor process mixtures for the number of components. \emph{JMLR} 15(96), 3333--3370.
+    \item Ferguson (1973). A Bayesian analysis of some nonparametric problems. \emph{Ann.\ Statist.} 1(2). doi:10.1214/aos/1176342360.
+    \item Sethuraman (1994). A constructive definition of Dirichlet priors. \emph{Statist.\ Sinica} 4(2), 639--650.
+    \item Pitman \& Yor (1997). The two-parameter Poisson--Dirichlet distribution derived from a stable subordinator. \emph{Ann.\ Probab.} 25(2), 855--900.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{References (2/2)}
+  \scriptsize
+  \begin{itemize}
+    \item Escobar \& West (1995). Bayesian density estimation and inference using mixtures. \emph{JASA} 90(430), 577--588.
+    \item Neal (2000). Markov chain sampling methods for Dirichlet process mixture models. \emph{JCGS} 9(2), 249--265.
+    \item Kalli, Griffin \& Walker (2011). Slice sampling mixture models. \emph{Stat.\ Comput.} 21(1), 93--105.
+    \item Blei \& Jordan (2006). Variational inference for Dirichlet process mixtures. \emph{Bayesian Anal.} 1(1), 121--143.
+    \item Fuentes-Garc\'ia, Mena \& Walker (2010). A new Bayesian nonparametric mixture model. \emph{Comm.\ Statist.\ Simul.\ Comput.} 39(4), 669--682.
+    \item Gil-Leyva, Mena \& Nicoleris (2020). Beta-binomial stick-breaking non-parametric prior. \emph{EJS} 14(1). doi:10.1214/20-ejs1694.
+    \item Gil-Leyva \& Mena (2021). Stick-breaking processes with exchangeable length variables. \emph{JASA}, 1--14. doi:10.1080/01621459.2021.1941054.
+    \item Gorman, Williams \& Fraser (2014). Ecological sexual dimorphism and environmental variability within a community of Antarctic penguins (genus \emph{Pygoscelis}). \emph{PLOS ONE} 9(3), e90081.
+    \item Horst, Hill \& Gorman (2022). \texttt{palmerpenguins}: Palmer Archipelago (Antarctica) penguin data. R package version 0.1.1. doi:10.32614/CRAN.package.palmerpenguins.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}
+  \centering
+  {\Large Thank you}\\[0.4cm]
+  Questions?\\
+  cfso100@gmail.com
+\end{frame}
+
+\end{document}
